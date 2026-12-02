@@ -640,22 +640,61 @@ class PosController extends Controller
             ];
         }
 
-        $query = StockBatch::where('product_variant_id', $variant->id)
-            ->where('posisi', 'store')
-            ->where('qty_sisa', '>', 0);
-
-        if ($hasFEFO) {
+        if ($variant->relationLoaded('batches')) {
             $today = now()->toDateString();
-            $query->where(function ($q) use ($today) {
-                $q->whereNull('expired_date')->orWhere('expired_date', '>=', $today);
-            })
-                ->orderByRaw('CASE WHEN expired_date IS NOT NULL THEN 0 ELSE 1 END')
-                ->orderBy('expired_date', 'asc');
-        }
+            $batches = $variant->batches
+                ->filter(function ($b) use ($hasFEFO, $today) {
+                    if ($b->posisi !== 'store' || (int) $b->qty_sisa <= 0) {
+                        return false;
+                    }
+                    if ($hasFEFO && $b->expired_date !== null) {
+                        return $b->expired_date->toDateString() >= $today;
+                    }
 
-        $batches = $query->orderBy('tanggal_masuk', 'asc')
-            ->orderBy('id', 'asc')
-            ->get(['batch_number', 'tanggal_masuk', 'expired_date', 'qty_sisa', 'harga_beli']);
+                    return true;
+                })
+                ->sort(function ($a, $b) use ($hasFEFO) {
+                    if ($hasFEFO) {
+                        $aHasExp = $a->expired_date !== null ? 0 : 1;
+                        $bHasExp = $b->expired_date !== null ? 0 : 1;
+                        if ($aHasExp !== $bHasExp) {
+                            return $aHasExp <=> $bHasExp;
+                        }
+                        if ($a->expired_date && $b->expired_date) {
+                            $cmpExp = $a->expired_date->timestamp <=> $b->expired_date->timestamp;
+                            if ($cmpExp !== 0) {
+                                return $cmpExp;
+                            }
+                        }
+                    }
+
+                    $aDate = $a->tanggal_masuk ? $a->tanggal_masuk->timestamp : 0;
+                    $bDate = $b->tanggal_masuk ? $b->tanggal_masuk->timestamp : 0;
+                    if ($aDate !== $bDate) {
+                        return $aDate <=> $bDate;
+                    }
+
+                    return $a->id <=> $b->id;
+                })
+                ->values();
+        } else {
+            $query = StockBatch::where('product_variant_id', $variant->id)
+                ->where('posisi', 'store')
+                ->where('qty_sisa', '>', 0);
+
+            if ($hasFEFO) {
+                $today = now()->toDateString();
+                $query->where(function ($q) use ($today) {
+                    $q->whereNull('expired_date')->orWhere('expired_date', '>=', $today);
+                })
+                    ->orderByRaw('CASE WHEN expired_date IS NOT NULL THEN 0 ELSE 1 END')
+                    ->orderBy('expired_date', 'asc');
+            }
+
+            $batches = $query->orderBy('tanggal_masuk', 'asc')
+                ->orderBy('id', 'asc')
+                ->get(['batch_number', 'tanggal_masuk', 'expired_date', 'qty_sisa', 'harga_beli']);
+        }
 
         $costBatches = $batches->map(function ($b) {
             return [
@@ -697,6 +736,14 @@ class PosController extends Controller
         $hasMultiUnit = $store && (bool) $store->addon_multi_unit;
         $hasFEFO = $store && ($store->addon_fefo || $store->business_type === 'pharmacy');
 
+        $storeBatchesRelation = [
+            'batches' => function ($b) {
+                $b->where('posisi', 'store')
+                    ->where('qty_sisa', '>', 0)
+                    ->select(['id', 'product_variant_id', 'posisi', 'batch_number', 'tanggal_masuk', 'expired_date', 'qty_sisa', 'harga_beli']);
+            },
+        ];
+
         // helper biar tidak nulis berulang
         $format = function ($v) use ($hasMultiUnit, $hasFEFO) {
             $productType = $v->product?->product_type ?? 'SINGLE';
@@ -717,12 +764,19 @@ class PosController extends Controller
             $nearestExp = null;
             $nearestBatch = null;
             if ($hasFEFO && $v->track_stock && ! $isService) {
-                $earliestBatch = StockBatch::where('product_variant_id', $v->id)
-                    ->where('posisi', 'store')
-                    ->where('qty_sisa', '>', 0)
-                    ->whereNotNull('expired_date')
-                    ->orderBy('expired_date', 'asc')
-                    ->first(['batch_number', 'expired_date']);
+                if ($v->relationLoaded('batches')) {
+                    $earliestBatch = $v->batches
+                        ->filter(fn ($b) => $b->posisi === 'store' && (int) $b->qty_sisa > 0 && $b->expired_date !== null)
+                        ->sortBy(fn ($b) => $b->expired_date->timestamp)
+                        ->first();
+                } else {
+                    $earliestBatch = StockBatch::where('product_variant_id', $v->id)
+                        ->where('posisi', 'store')
+                        ->where('qty_sisa', '>', 0)
+                        ->whereNotNull('expired_date')
+                        ->orderBy('expired_date', 'asc')
+                        ->first(['batch_number', 'expired_date']);
+                }
                 if ($earliestBatch) {
                     $nearestExp = $earliestBatch->expired_date ? $earliestBatch->expired_date->toDateString() : null;
                     $nearestBatch = $earliestBatch->batch_number;
@@ -730,6 +784,32 @@ class PosController extends Controller
             }
 
             $costData = $this->resolveVariantCostData($v, $hasFEFO);
+
+            if ($v->is_available === false) {
+                $effectiveStock = 0;
+                $isSoldOut = true;
+            } elseif ($isService) {
+                $effectiveStock = 999999;
+                $isSoldOut = false;
+            } elseif (! $v->track_stock) {
+                if ($v->daily_quota !== null) {
+                    if ($v->quota_date && $v->quota_date->isBefore(now()->startOfDay())) {
+                        $effectiveStock = 999999;
+                        $isSoldOut = false;
+                    } else {
+                        $effectiveStock = max(0, (int) $v->daily_quota);
+                        $isSoldOut = $v->daily_quota <= 0;
+                    }
+                } else {
+                    $effectiveStock = 999999;
+                    $isSoldOut = false;
+                }
+            } else {
+                $effectiveStock = $v->relationLoaded('batches')
+                    ? (int) $v->batches->where('posisi', 'store')->sum('qty_sisa')
+                    : (int) $v->stok_store;
+                $isSoldOut = $effectiveStock <= 0;
+            }
 
             return [
                 'id' => $v->id,
@@ -747,12 +827,12 @@ class PosController extends Controller
                 'price' => (float) $v->harga_jual,
                 'cost_price' => $costData['cost_price'],
                 'cost_batches' => $costData['cost_batches'],
-                'stok' => $isService ? 999999 : (int) $v->effective_stock,
+                'stok' => $effectiveStock,
                 'track_stock' => $isService ? false : (bool) $v->track_stock,
                 'is_available' => (bool) ($v->is_available ?? true),
                 'daily_quota' => $v->daily_quota !== null ? (int) $v->daily_quota : null,
                 'quota_date' => $v->quota_date ? $v->quota_date->toDateString() : null,
-                'is_sold_out' => (bool) $v->is_sold_out,
+                'is_sold_out' => $isSoldOut,
                 'image_url' => $v->image_url,
                 'category_id' => $v->product?->category_id,
                 'category_name' => $v->product?->category?->name ?? 'Tanpa Kategori',
@@ -762,64 +842,83 @@ class PosController extends Controller
             ];
         };
 
-        // 1. Cek SKU / barcode aktif pada variant
-        $variant = ProductVariant::with(['product.tenant', 'product.category', 'product.units', 'variantAttributes.value', 'barcodeActive'])
-            ->whereHas('product')
-            ->where(function ($q2) use ($q) {
-                $q2->where('sku', $q)
-                    ->orWhereHas('barcodes', function ($q3) use ($q) {
-                        $q3->where('barcode', $q);
-                    });
-            })
-            ->where('is_active', 'Y')
-            ->first();
-
-        if ($variant) {
-            return response()->json([
-                'type' => 'single',
-                'data' => $format($variant),
-            ]);
-        }
-
-        // 1.1 Cek barcode pada satuan kemasan bertingkat (product_units.barcode)
-        if ($hasMultiUnit) {
-            $unitMatch = ProductUnit::with(['product.tenant', 'product.category', 'product.units', 'product.variants.variantAttributes.value', 'variant'])
+        if ($q !== '') {
+            // 1. Cek SKU / barcode aktif pada variant
+            $variant = ProductVariant::with(array_merge(
+                ['product.tenant', 'product.category', 'product.units', 'variantAttributes.value', 'barcodeActive'],
+                $storeBatchesRelation
+            ))
                 ->whereHas('product')
-                ->where('barcode', $q)
-                ->where('is_active', true)
+                ->where(function ($q2) use ($q) {
+                    $q2->where('sku', $q)
+                        ->orWhereHas('barcodes', function ($q3) use ($q) {
+                            $q3->where('barcode', $q);
+                        });
+                })
+                ->where('is_active', 'Y')
                 ->first();
 
-            if ($unitMatch && $unitMatch->product) {
-                $targetVariant = $unitMatch->variant ?: $unitMatch->product->variants->first();
-                if ($targetVariant) {
-                    $formatted = $format($targetVariant);
-                    $formatted['scanned_unit'] = [
-                        'id' => $unitMatch->id,
-                        'name' => $unitMatch->name,
-                        'multiplier' => (int) $unitMatch->multiplier,
-                        'price' => (float) $unitMatch->price,
-                        'barcode' => $unitMatch->barcode,
-                    ];
+            if ($variant) {
+                return response()->json([
+                    'type' => 'single',
+                    'data' => $format($variant),
+                ]);
+            }
 
-                    return response()->json([
-                        'type' => 'single',
-                        'data' => $formatted,
-                    ]);
+            // 1.1 Cek barcode pada satuan kemasan bertingkat (product_units.barcode)
+            if ($hasMultiUnit) {
+                $unitMatch = ProductUnit::with([
+                    'product.tenant',
+                    'product.category',
+                    'product.units',
+                    'product.variants.variantAttributes.value',
+                    'product.variants.batches' => $storeBatchesRelation['batches'],
+                    'variant.batches' => $storeBatchesRelation['batches'],
+                ])
+                    ->whereHas('product')
+                    ->where('barcode', $q)
+                    ->where('is_active', true)
+                    ->first();
+
+                if ($unitMatch && $unitMatch->product) {
+                    $targetVariant = $unitMatch->variant ?: $unitMatch->product->variants->first();
+                    if ($targetVariant) {
+                        $formatted = $format($targetVariant);
+                        $formatted['scanned_unit'] = [
+                            'id' => $unitMatch->id,
+                            'name' => $unitMatch->name,
+                            'multiplier' => (int) $unitMatch->multiplier,
+                            'price' => (float) $unitMatch->price,
+                            'barcode' => $unitMatch->barcode,
+                        ];
+
+                        return response()->json([
+                            'type' => 'single',
+                            'data' => $formatted,
+                        ]);
+                    }
                 }
             }
         }
 
-        // 2. Search nama produk
-        $variants = ProductVariant::with(['product.tenant', 'product.category', 'product.units', 'variantAttributes.value'])
+        // 2. Search nama produk (atau muat seluruh katalog jika q kosong)
+        $variantsQuery = ProductVariant::with(array_merge(
+            ['product.tenant', 'product.category', 'product.units', 'variantAttributes.value'],
+            $storeBatchesRelation
+        ))
             ->whereHas('product')
-            ->where(function ($q2) use ($q) {
+            ->where('is_active', 'Y');
+
+        if ($q !== '') {
+            $variantsQuery->where(function ($q2) use ($q) {
                 $q2->where('variant_name', 'like', "%{$q}%")
                     ->orWhereHas('product', function ($q3) use ($q) {
                         $q3->where('nama_produk', 'like', "%{$q}%");
                     });
-            })
-            ->where('is_active', 'Y')
-            ->get();
+            });
+        }
+
+        $variants = $variantsQuery->get();
 
         if ($variants->count() === 1) {
             return response()->json([
