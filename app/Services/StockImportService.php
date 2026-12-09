@@ -147,6 +147,7 @@ class StockImportService
                         $expDate = \PhpOffice\PhpSpreadsheet\Shared\Date::excelToDateTimeObject((float)$expDate)->format('Y-m-d');
                     } catch (\Throwable $e) {
                         $errors[] = "Format Expired Date tidak valid.";
+                        $expDate = null;
                     }
                 } else {
                     $ts = strtotime($expDate);
@@ -154,7 +155,12 @@ class StockImportService
                         $expDate = date('Y-m-d', $ts);
                     } else {
                         $errors[] = "Format Expired Date harus YYYY-MM-DD (contoh: 2027-12-31).";
+                        $expDate = null;
                     }
+                }
+
+                if ($expDate && ($expDate < '2000-01-01' || $expDate > '2099-12-31')) {
+                    $errors[] = "Tahun Expired Date tidak wajar ({$expDate}). Harus antara tahun 2000 dan 2099.";
                 }
             }
 

@@ -48,6 +48,8 @@
                         <thead class="table-light">
                             <tr>
                                 <th>Tanggal Masuk</th>
+                                <th>No. Batch</th>
+                                <th>Expired Date</th>
                                 <th>Posisi</th>
                                 <th>Sumber</th>
                                 <th>Qty Awal</th>
@@ -60,6 +62,19 @@
                             @forelse($batches as $batch)
                             <tr>
                                 <td>{{ $batch->tanggal_masuk?->format('d/m/Y') }}</td>
+                                <td><code>{{ $batch->batch_number ?: 'Tanpa Batch' }}</code></td>
+                                <td>
+                                    @if($batch->expired_date)
+                                        <span class="{{ $batch->expired_status === 'expired' ? 'text-danger fw-bold' : '' }}">
+                                            {{ $batch->expired_date->format('d/m/Y') }}
+                                        </span>
+                                        @if($batch->expired_status === 'expired')
+                                            <span class="badge bg-danger ms-1">Kadaluarsa</span>
+                                        @endif
+                                    @else
+                                        <span class="text-muted">-</span>
+                                    @endif
+                                </td>
                                 <td>
                                     @if($batch->posisi == 'warehouse')
                                         <span class="badge bg-info">Gudang Utama</span>
@@ -79,7 +94,7 @@
                             </tr>
                             @empty
                             <tr>
-                                <td colspan="7" class="text-center text-muted py-3">Tidak ada data batch ditemukan.</td>
+                                <td colspan="9" class="text-center text-muted py-3">Tidak ada data batch ditemukan.</td>
                             </tr>
                             @endforelse
                         </tbody>

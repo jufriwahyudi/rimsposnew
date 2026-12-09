@@ -46,6 +46,25 @@
                         <td>{{ $batch->tanggal_masuk?->format('d/m/Y') }}</td>
                     </tr>
                     <tr>
+                        <th>No. Batch</th>
+                        <td><code>{{ $batch->batch_number ?: 'Tanpa Batch' }}</code></td>
+                    </tr>
+                    <tr>
+                        <th>Expired Date</th>
+                        <td>
+                            @if($batch->expired_date)
+                                <span class="fw-semibold {{ $batch->expired_status === 'expired' ? 'text-danger' : 'text-dark' }}">
+                                    {{ $batch->expired_date->format('d/m/Y') }}
+                                </span>
+                                @if($batch->expired_status === 'expired')
+                                    <span class="badge bg-danger ms-1">Kadaluarsa</span>
+                                @endif
+                            @else
+                                <span class="text-muted">-</span>
+                            @endif
+                        </td>
+                    </tr>
+                    <tr>
                         <th>Sumber</th>
                         <td><span class="badge bg-secondary">{{ strtoupper($batch->sumber) }}</span></td>
                     </tr>
@@ -72,6 +91,31 @@
                         <td class="fw-bold fs-4 text-primary">{{ number_format($batch->harga_beli, 0, ',', '.') }}</td>
                     </tr>
                 </table>
+
+                <hr>
+
+                <form action="{{ route('stock-batches.update-info', $batch->id) }}" method="POST" id="form-update-info" class="mb-4">
+                    @csrf
+                    @method('PUT')
+                    <h6 class="fw-bold mb-2 text-primary">Ubah No. Batch & Expired Date</h6>
+                    <div class="mb-2">
+                        <label class="form-label">No. Batch</label>
+                        <input type="text" class="form-control" name="batch_number" maxlength="100"
+                            value="{{ old('batch_number', $batch->batch_number) }}" placeholder="Kosongkan jika tanpa batch">
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label">Expired Date</label>
+                        <input type="date" class="form-control" name="expired_date"
+                            min="2000-01-01" max="2099-12-31"
+                            value="{{ old('expired_date', $batch->expired_date?->format('Y-m-d')) }}">
+                        <small class="text-muted d-block mt-1">
+                            Tahun valid antara 2000–2099. Kosongkan jika produk tidak memiliki masa kadaluarsa.
+                        </small>
+                    </div>
+                    <button type="submit" class="btn btn-primary w-100">
+                        <i class="mdi mdi-calendar-edit"></i> Simpan Batch & Expired Date
+                    </button>
+                </form>
 
                 <hr>
                 

@@ -5,8 +5,10 @@ namespace App\Http\Controllers;
 use App\Models\Product;
 use App\Models\SaleItemBatch;
 use App\Models\StockBatch;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 class StockBatchController extends Controller
 {
@@ -146,6 +148,64 @@ class StockBatchController extends Controller
             return back()->with('success', 'Harga modal berhasil diperbarui beserta transaksi penjualannya.');
         } catch (\Exception $e) {
             return back()->with('error', 'Gagal memperbarui harga: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Perbarui nomor batch dan tanggal kadaluarsa pada stock batch.
+     */
+    public function updateBatchInfo(Request $request, StockBatch $batch)
+    {
+        $batch->load([
+            'variant' => fn($q) => $q->withoutGlobalScopes(),
+            'variant.product' => fn($q) => $q->withoutGlobalScopes()->withTrashed(),
+        ]);
+
+        $batchStoreId = $batch->variant?->store_id ?? $batch->variant?->product?->store_id;
+        $currentStoreId = session('store_id');
+        if ($currentStoreId && $batchStoreId && (int) $batchStoreId !== (int) $currentStoreId) {
+            abort(403, 'Anda tidak memiliki akses untuk mengubah batch toko lain.');
+        }
+
+        $validated = $request->validate([
+            'batch_number' => 'nullable|string|max:100',
+            'expired_date' => 'nullable|date|after_or_equal:2000-01-01|before_or_equal:2099-12-31',
+        ], [
+            'batch_number.max'             => 'Nomor batch maksimal 100 karakter.',
+            'expired_date.date'            => 'Format tanggal expired tidak valid.',
+            'expired_date.after_or_equal'  => 'Tahun expired date minimal 2000 (contoh: 2028-04-01).',
+            'expired_date.before_or_equal' => 'Tahun expired date maksimal 2099.',
+        ]);
+
+        try {
+            $oldBatchNumber = $batch->batch_number;
+            $oldExpiredDate = $batch->expired_date?->toDateString();
+
+            $newBatchNumber = isset($validated['batch_number']) && trim($validated['batch_number']) !== ''
+                ? trim($validated['batch_number'])
+                : null;
+            $newExpiredDate = !empty($validated['expired_date'])
+                ? Carbon::parse($validated['expired_date'])->toDateString()
+                : null;
+
+            $batch->update([
+                'batch_number' => $newBatchNumber,
+                'expired_date' => $newExpiredDate,
+            ]);
+
+            Log::info('StockBatch info updated', [
+                'batch_id'         => $batch->id,
+                'store_id'         => $currentStoreId,
+                'user_id'          => auth()->id(),
+                'old_batch_number' => $oldBatchNumber,
+                'new_batch_number' => $newBatchNumber,
+                'old_expired_date' => $oldExpiredDate,
+                'new_expired_date' => $newExpiredDate,
+            ]);
+
+            return back()->with('success', 'Data batch (No. Batch & Expired Date) berhasil diperbarui.');
+        } catch (\Exception $e) {
+            return back()->with('error', 'Gagal memperbarui data batch: ' . $e->getMessage());
         }
     }
 }

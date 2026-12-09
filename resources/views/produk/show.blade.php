@@ -499,6 +499,9 @@
 
     {{-- FEFO / Batch & Expired Date Monitoring Section --}}
     @if (($hasFEFO ?? false) && isset($activeBatches) && $activeBatches->count() > 0)
+        @php
+            $canEditBatch = isset($roleactive) && in_array(strtoupper($roleactive->role_type ?? ''), ['ADMIN', 'WAREHOUSE', 'SUPERADMIN']);
+        @endphp
         <div class="card border-0 shadow-sm rounded-4 mb-4">
             <div class="card-body p-4">
                 <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3">
@@ -531,6 +534,9 @@
                                 <th>Sisa Waktu</th>
                                 <th>Sisa Stok</th>
                                 <th class="text-center" style="width: 130px;">Status</th>
+                                @if ($canEditBatch)
+                                    <th class="text-center" style="width: 100px;">Aksi</th>
+                                @endif
                             </tr>
                         </thead>
                         <tbody>
@@ -614,6 +620,23 @@
                                             </span>
                                         @endif
                                     </td>
+                                    @if ($canEditBatch)
+                                        <td class="text-center">
+                                            <button type="button"
+                                                class="btn btn-outline-primary btn-sm rounded-3 px-2 py-1 btn-edit-batch"
+                                                data-bs-toggle="modal"
+                                                data-bs-target="#modalEditBatch"
+                                                data-batch-id="{{ $b->id }}"
+                                                data-batch-number="{{ $b->batch_number }}"
+                                                data-expired-date="{{ $b->expired_date ? $b->expired_date->format('Y-m-d') : '' }}"
+                                                data-variant="{{ $b->variant?->variant_label ?: 'Reguler' }}"
+                                                data-posisi="{{ ucfirst($b->posisi) }}"
+                                                data-qty="{{ number_format($b->qty_sisa) }} {{ $product->base_unit ?? 'Pcs' }}"
+                                                title="Edit No. Batch & Expired Date">
+                                                <i class="bi bi-pencil-square"></i> Edit
+                                            </button>
+                                        </td>
+                                    @endif
                                 </tr>
                             @endforeach
                         </tbody>
@@ -951,6 +974,49 @@
             </form>
         </div>
     </div>
+
+    {{-- Modal Edit Batch & Expired Date --}}
+    <div class="modal fade" id="modalEditBatch" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <form method="POST" id="formEditBatch" action="">
+                @csrf
+                @method('PUT')
+                <div class="modal-content" style="border-radius:16px; border:none;">
+                    <div class="modal-header border-0 pb-0">
+                        <h5 class="modal-title fw-bold">
+                            <i class="bi bi-calendar-check me-2 text-primary"></i>Edit Batch & Expired Date
+                        </h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                    </div>
+                    <div class="modal-body">
+                        <div class="p-3 bg-light rounded-3 mb-3" style="font-size: 0.85rem;">
+                            <div><strong>Varian:</strong> <span id="editBatchVariant">-</span></div>
+                            <div><strong>Posisi / Sisa Stok:</strong> <span id="editBatchPosisi">-</span> (<span id="editBatchQty">-</span>)</div>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label fw-semibold" style="font-size:0.85rem;">No. Batch</label>
+                            <input type="text" class="form-control rounded-3" name="batch_number" id="editBatchNumber"
+                                maxlength="100" placeholder="Kosongkan jika tanpa batch">
+                        </div>
+                        <div class="mb-2">
+                            <label class="form-label fw-semibold" style="font-size:0.85rem;">Expired Date</label>
+                            <input type="date" class="form-control rounded-3" name="expired_date" id="editBatchExpiredDate"
+                                min="2000-01-01" max="2099-12-31">
+                            <small class="text-muted d-block mt-1">
+                                Tahun valid antara 2000–2099. Kosongkan jika produk tidak memiliki expired date.
+                            </small>
+                        </div>
+                    </div>
+                    <div class="modal-footer border-0 pt-0">
+                        <button type="button" class="btn btn-light rounded-3 px-4" data-bs-dismiss="modal">Batal</button>
+                        <button type="submit" class="btn btn-primary rounded-3 px-4">
+                            <i class="bi bi-check-lg me-1"></i>Simpan Perubahan
+                        </button>
+                    </div>
+                </div>
+            </form>
+        </div>
+    </div>
 @endsection
 
 @push('scripts')
@@ -1102,6 +1168,22 @@
                     document.getElementById('variant_commission_rate').value = button.getAttribute('data-commission-rate');
                 }
             });
+
+            // === Modal Edit Batch & Expired Date ===
+            const modalEditBatch = document.getElementById('modalEditBatch');
+            if (modalEditBatch) {
+                const editBatchRouteTemplate = "{{ route('stock-batches.update-info', ['batch' => '__BATCH_ID__']) }}";
+                modalEditBatch.addEventListener('show.bs.modal', function(event) {
+                    const button = event.relatedTarget;
+                    const batchId = button.getAttribute('data-batch-id');
+                    document.getElementById('formEditBatch').action = editBatchRouteTemplate.replace('__BATCH_ID__', encodeURIComponent(batchId));
+                    document.getElementById('editBatchVariant').innerText = button.getAttribute('data-variant') || '-';
+                    document.getElementById('editBatchPosisi').innerText = button.getAttribute('data-posisi') || '-';
+                    document.getElementById('editBatchQty').innerText = button.getAttribute('data-qty') || '-';
+                    document.getElementById('editBatchNumber').value = button.getAttribute('data-batch-number') || '';
+                    document.getElementById('editBatchExpiredDate').value = button.getAttribute('data-expired-date') || '';
+                });
+            }
 
             // === Modal Barcode ===
             document.querySelectorAll('.btn-barcode').forEach(btn => {

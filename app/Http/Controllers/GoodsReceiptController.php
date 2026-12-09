@@ -38,7 +38,11 @@ class GoodsReceiptController extends Controller
             'items.*.purchase_item_id' => 'required|exists:purchase_order_items,id',
             'items.*.qty_received' => 'nullable|numeric|min:0',
             'items.*.batch_number' => 'nullable|string|max:100',
-            'items.*.expired_date' => 'nullable|date',
+            'items.*.expired_date' => 'nullable|date|after_or_equal:2000-01-01|before_or_equal:2099-12-31',
+        ], [
+            'items.*.expired_date.date' => 'Format tanggal expired tidak valid.',
+            'items.*.expired_date.after_or_equal' => 'Tahun tanggal expired minimal 2000 (contoh: 2028-04-01).',
+            'items.*.expired_date.before_or_equal' => 'Tahun tanggal expired maksimal 2099.',
         ]);
 
 

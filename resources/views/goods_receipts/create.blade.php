@@ -116,7 +116,8 @@
                                             </td>
                                             <td>
                                                 <input type="date" name="items[{{ $loop->index }}][expired_date]"
-                                                    class="form-control form-control-sm">
+                                                    class="form-control form-control-sm gr-expired-input"
+                                                    min="2000-01-01" max="2099-12-31">
                                             </td>
                                         </tr>
                                     @endforeach
@@ -260,6 +261,27 @@
             });
             if (totalReceived === 0) {
                 valid = false;
+            }
+
+            let invalidExpired = false;
+            this.querySelectorAll('.gr-expired-input').forEach(input => {
+                const val = (input.value || '').trim();
+                if (val) {
+                    const year = parseInt(val.split('-')[0], 10);
+                    if (isNaN(year) || year < 2000 || year > 2099) {
+                        invalidExpired = true;
+                        input.classList.add('is-invalid');
+                    } else {
+                        input.classList.remove('is-invalid');
+                    }
+                } else {
+                    input.classList.remove('is-invalid');
+                }
+            });
+
+            if (invalidExpired) {
+                Swal.fire('Tanggal Expired Tidak Valid', 'Tahun tanggal expired harus antara 2000 hingga 2099 (contoh: 2028-04-01).', 'warning');
+                return;
             }
 
             if (!valid) {
