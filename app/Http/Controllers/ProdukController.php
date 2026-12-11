@@ -170,8 +170,9 @@ class ProdukController extends Controller
         $pointSettings = $loyaltyService->getSettings(session('store_id'));
         $showRewardPoints = $pointSettings && $pointSettings->is_active && in_array($pointSettings->earning_method, ['product', 'hybrid']);
         $hasMultiUnit = $store && (bool) $store->addon_multi_unit;
+        $hasFEFO = (bool) ($store && ($store->addon_fefo || $store->business_type === 'pharmacy'));
 
-        return view('produk.create', compact('isFnB', 'tenants', 'categories', 'showRewardPoints', 'hasMultiUnit'));
+        return view('produk.create', compact('isFnB', 'tenants', 'categories', 'showRewardPoints', 'hasMultiUnit', 'hasFEFO'));
     }
     public function store(Request $request)
     {
@@ -191,6 +192,10 @@ class ProdukController extends Controller
             'variants.*.barcode'      => 'nullable|string|max:100',
             'variants.*.harga'        => 'nullable|numeric|min:0',
             'variants.*.reward_points' => 'nullable|integer|min:0',
+            'variants.*.initial_stock'        => 'nullable|integer|min:0',
+            'variants.*.initial_posisi'       => 'nullable|in:store,warehouse',
+            'variants.*.initial_cost'         => 'nullable|numeric|min:0',
+            'variants.*.initial_expired_date' => 'nullable|date',
             'units'                   => 'nullable|array',
             'units.*.name'            => 'nullable|string|max:50',
             'units.*.multiplier'      => 'nullable|integer|min:2',
@@ -234,6 +239,9 @@ class ProdukController extends Controller
                     $variants = [['nama' => '', 'barcode' => '', 'harga' => 0, 'reward_points' => 0]];
                 }
 
+                $initialStockByPosisi = [];
+                $productType = $request->product_type ?? 'SINGLE';
+
                 foreach ($variants as $i => $v) {
                     if (!empty($v['barcode'])) {
                         $barcode = strtoupper($v['barcode']);
@@ -271,6 +279,50 @@ class ProdukController extends Controller
                         'barcode'   => $barcode,
                         'is_active' => 'Y',
                     ]);
+
+                    $initialQty = (int) ($v['initial_stock'] ?? 0);
+                    $shouldTrackStock = $productType === 'SINGLE' && (!$isFnB || (bool) ($variantData['track_stock'] ?? true));
+                    if ($shouldTrackStock && $initialQty > 0) {
+                        $posisi = in_array($v['initial_posisi'] ?? 'store', ['store', 'warehouse'], true)
+                            ? ($v['initial_posisi'] ?? 'store')
+                            : 'store';
+                        $initialCost = (float) ($v['initial_cost'] ?? 0);
+                        $initialStockByPosisi[$posisi][] = [
+                            'variant_id'   => $pv->id,
+                            'qty'          => $initialQty,
+                            'cost'         => $initialCost,
+                            'expired_date' => !empty($v['initial_expired_date']) ? $v['initial_expired_date'] : null,
+                        ];
+                    }
+                }
+
+                if (!empty($initialStockByPosisi)) {
+                    $postingService = app(StockAdjustmentPostingService::class);
+                    foreach ($initialStockByPosisi as $posisi => $items) {
+                        $adjustment = StockAdjustment::create([
+                            'store_id'       => session('store_id'),
+                            'code'           => $this->generateAdjustmentCode('SA'),
+                            'effective_date' => now()->toDateString(),
+                            'posisi'         => $posisi,
+                            'reason_type'    => 'CORRECTION',
+                            'notes'          => 'Stok awal saat pembuatan produk ' . $product->nama_produk,
+                            'status'         => 'DRAFT',
+                            'created_by'     => auth()->id(),
+                        ]);
+
+                        foreach ($items as $item) {
+                            StockAdjustmentItem::create([
+                                'stock_adjustment_id' => $adjustment->id,
+                                'product_variant_id'  => $item['variant_id'],
+                                'expired_date'        => $item['expired_date'],
+                                'qty'                 => $item['qty'],
+                                'cost'                => $item['cost'],
+                                'total_value'         => $item['qty'] * $item['cost'],
+                            ]);
+                        }
+
+                        $postingService->post($adjustment);
+                    }
                 }
 
                 // Simpan Satuan Kemasan Bertingkat (Multi-Satuan)

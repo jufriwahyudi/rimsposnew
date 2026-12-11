@@ -183,6 +183,38 @@
                                                                     </div>
                                                                 @endif
                                                             </div>
+
+                                                            <div class="initial-stock-section mt-3 pt-2 border-top">
+                                                                <h6 class="fw-semibold text-secondary mb-2" style="font-size: 0.8rem;">
+                                                                    <i class="bi bi-box-seam me-1"></i> Stok Awal <small class="text-muted fw-normal">(opsional)</small>
+                                                                </h6>
+                                                                <div class="row g-2">
+                                                                    <div class="col-md-4">
+                                                                        <label class="form-label fw-semibold" style="font-size: 0.8rem;">Jumlah Stok</label>
+                                                                        <input name="variants[{{ $i }}][initial_stock]" class="form-control form-control-sm initial-stock-input" type="number" min="0" value="{{ $v['initial_stock'] ?? '' }}" placeholder="0">
+                                                                    </div>
+                                                                    <div class="col-md-4">
+                                                                        <label class="form-label fw-semibold" style="font-size: 0.8rem;">Posisi Stok</label>
+                                                                        <select name="variants[{{ $i }}][initial_posisi]" class="form-select form-select-sm initial-stock-input">
+                                                                            <option value="store" {{ ($v['initial_posisi'] ?? 'store') == 'store' ? 'selected' : '' }}>Toko (Siap Jual)</option>
+                                                                            <option value="warehouse" {{ ($v['initial_posisi'] ?? 'store') == 'warehouse' ? 'selected' : '' }}>Gudang</option>
+                                                                        </select>
+                                                                    </div>
+                                                                    <div class="col-md-4">
+                                                                        <label class="form-label fw-semibold" style="font-size: 0.8rem;">Harga Modal</label>
+                                                                        <div class="input-group input-group-sm">
+                                                                            <span class="input-group-text">Rp</span>
+                                                                            <input name="variants[{{ $i }}][initial_cost]" class="form-control initial-stock-input" type="number" min="0" value="{{ $v['initial_cost'] ?? '' }}" placeholder="0">
+                                                                        </div>
+                                                                    </div>
+                                                                    @if (!empty($hasFEFO))
+                                                                        <div class="col-md-6">
+                                                                            <label class="form-label fw-semibold" style="font-size: 0.8rem;">Expired Date <small class="text-muted fw-normal">(opsional)</small></label>
+                                                                            <input name="variants[{{ $i }}][initial_expired_date]" class="form-control form-control-sm initial-stock-input" type="date" value="{{ $v['initial_expired_date'] ?? '' }}">
+                                                                        </div>
+                                                                    @endif
+                                                                </div>
+                                                            </div>
                                                         </div>
 
                                                         <!-- Right Panel: FnB Settings -->
@@ -192,7 +224,7 @@
                                                                 <div class="row g-2">
                                                                     <div class="col-md-6">
                                                                         <label class="form-label fw-semibold" style="font-size: 0.8rem;">Track Stock (Punya Stok)?</label>
-                                                                        <select name="variants[{{ $i }}][track_stock]" class="form-select form-select-sm">
+                                                                        <select name="variants[{{ $i }}][track_stock]" class="form-select form-select-sm" onchange="toggleInitialStockVisibility()">
                                                                             <option value="1" {{ ($v['track_stock'] ?? '1') == '1' ? 'selected' : '' }}>Ya</option>
                                                                             <option value="0" {{ ($v['track_stock'] ?? '1') == '0' ? 'selected' : '' }}>Tidak</option>
                                                                         </select>
@@ -312,6 +344,7 @@
         let rowIndex = {{ old('variants') ? count(old('variants')) : 0 }};
         const isFnB = {{ $isFnB ? 'true' : 'false' }};
         const showRewardPoints = {{ $showRewardPoints ? 'true' : 'false' }};
+        const hasFEFO = {{ !empty($hasFEFO) ? 'true' : 'false' }};
 
         function addVariantRow() {
             const container = document.getElementById('variantContainer');
@@ -358,6 +391,37 @@
                                 </div>
                                 ${rewardPointsField}
                             </div>
+                            <div class="initial-stock-section mt-3 pt-2 border-top">
+                                <h6 class="fw-semibold text-secondary mb-2" style="font-size: 0.8rem;">
+                                    <i class="bi bi-box-seam me-1"></i> Stok Awal <small class="text-muted fw-normal">(opsional)</small>
+                                </h6>
+                                <div class="row g-2">
+                                    <div class="col-md-4">
+                                        <label class="form-label fw-semibold" style="font-size: 0.8rem;">Jumlah Stok</label>
+                                        <input name="variants[${i}][initial_stock]" class="form-control form-control-sm initial-stock-input" type="number" min="0" placeholder="0">
+                                    </div>
+                                    <div class="col-md-4">
+                                        <label class="form-label fw-semibold" style="font-size: 0.8rem;">Posisi Stok</label>
+                                        <select name="variants[${i}][initial_posisi]" class="form-select form-select-sm initial-stock-input">
+                                            <option value="store" selected>Toko (Siap Jual)</option>
+                                            <option value="warehouse">Gudang</option>
+                                        </select>
+                                    </div>
+                                    <div class="col-md-4">
+                                        <label class="form-label fw-semibold" style="font-size: 0.8rem;">Harga Modal</label>
+                                        <div class="input-group input-group-sm">
+                                            <span class="input-group-text">Rp</span>
+                                            <input name="variants[${i}][initial_cost]" class="form-control initial-stock-input" type="number" min="0" placeholder="0">
+                                        </div>
+                                    </div>
+                                    ${hasFEFO ? `
+                                    <div class="col-md-6">
+                                        <label class="form-label fw-semibold" style="font-size: 0.8rem;">Expired Date <small class="text-muted fw-normal">(opsional)</small></label>
+                                        <input name="variants[${i}][initial_expired_date]" class="form-control form-control-sm initial-stock-input" type="date">
+                                    </div>
+                                    ` : ''}
+                                </div>
+                            </div>
                         </div>
                         
                         <!-- Right Panel: FnB Settings -->
@@ -367,7 +431,7 @@
                             <div class="row g-2">
                                 <div class="col-md-6">
                                     <label class="form-label fw-semibold" style="font-size: 0.8rem;">Track Stock (Punya Stok)?</label>
-                                    <select name="variants[${i}][track_stock]" class="form-select form-select-sm">
+                                    <select name="variants[${i}][track_stock]" class="form-select form-select-sm track-stock-select" onchange="toggleInitialStockVisibility()">
                                         <option value="1">Ya</option>
                                         <option value="0">Tidak</option>
                                     </select>
@@ -398,6 +462,22 @@
                 </div>
             </div>`;
             container.insertAdjacentHTML('beforeend', card);
+            toggleInitialStockVisibility();
+        }
+
+        function toggleInitialStockVisibility() {
+            const productType = document.getElementById('product_type')?.value || 'SINGLE';
+            document.querySelectorAll('.variant-card').forEach(card => {
+                const section = card.querySelector('.initial-stock-section');
+                if (!section) return;
+                const trackSelect = card.querySelector('select[name$="[track_stock]"]');
+                const trackEnabled = !isFnB || !trackSelect || trackSelect.value === '1';
+                const show = productType === 'SINGLE' && trackEnabled;
+                section.style.display = show ? '' : 'none';
+                section.querySelectorAll('.initial-stock-input').forEach(el => {
+                    el.disabled = !show;
+                });
+            });
         }
 
         function removeRow(btn) {
@@ -416,6 +496,8 @@
             if (container.querySelectorAll('.variant-card').length === 0) {
                 addVariantRow();
             }
+            document.getElementById('product_type')?.addEventListener('change', toggleInitialStockVisibility);
+            toggleInitialStockVisibility();
         });
 
         // Prevent form submission when Enter key is pressed in barcode fields (e.g. from scanner)
