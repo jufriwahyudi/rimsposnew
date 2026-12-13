@@ -2,6 +2,7 @@
 
 namespace App\Exports\Sheets;
 
+use App\Exports\LaporanHarianExport;
 use App\Models\Sale;
 use App\Models\SaleItem;
 use App\Models\Store;
@@ -26,6 +27,7 @@ class LaporanHarianCategorySheet implements
     protected $mulai;
     protected $akhir;
     protected $categoryId;
+    protected $tenantFilter;
     protected $rowCount = 0;
     protected $sumQty = 0;
     protected $sumDiskon = 0;
@@ -37,11 +39,12 @@ class LaporanHarianCategorySheet implements
     protected $totalPointDiscount = 0;
     protected $totalVoucherDiscount = 0;
 
-    public function __construct($mulai, $akhir, $categoryId = null)
+    public function __construct($mulai, $akhir, $categoryId = null, $tenantFilter = null)
     {
         $this->mulai = $mulai;
         $this->akhir = $akhir;
         $this->categoryId = $categoryId;
+        $this->tenantFilter = trim((string) $tenantFilter);
     }
 
     public function title(): string
@@ -95,6 +98,8 @@ class LaporanHarianCategorySheet implements
                 $p->where('category_id', $this->categoryId);
             });
         }
+
+        LaporanHarianExport::applyTenantFilterToItems($query, $this->tenantFilter);
 
         $rawItems = $query->get();
 
@@ -186,6 +191,8 @@ class LaporanHarianCategorySheet implements
                 $p->where('category_id', $this->categoryId);
             });
         }
+
+        LaporanHarianExport::applyTenantFilterToSales($salesQuery, $this->tenantFilter);
 
         $sales = $salesQuery->get();
         $this->totalTransDiscount = $sales->sum('trans_discount');

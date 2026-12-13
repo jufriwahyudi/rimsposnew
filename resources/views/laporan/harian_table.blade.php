@@ -25,6 +25,11 @@
                         <i class="bx bx-category me-1"></i>Kategori: {{ $selectedCategory->name }}
                     </span>
                 @endif
+                @if(!empty($selectedTenantLabel))
+                    <span class="ms-2 badge bg-info bg-opacity-10 text-info border border-info border-opacity-25 px-2 py-1">
+                        <i class="bx bx-store-alt me-1"></i>{{ $selectedTenantLabel }}
+                    </span>
+                @endif
             </div>
         </div>
         <div class="dropdown">
@@ -33,23 +38,23 @@
             </button>
             <ul class="dropdown-menu dropdown-menu-end shadow-sm border-0">
                 <li>
-                    <a class="dropdown-item py-2 fw-semibold" href="{{ route('laporan.harian.export', ['mulai' => $mulai, 'akhir' => $akhir, 'category_id' => $categoryId, 'view' => 'all']) }}">
+                    <a class="dropdown-item py-2 fw-semibold" href="{{ route('laporan.harian.export', ['mulai' => $mulai, 'akhir' => $akhir, 'category_id' => $categoryId, 'tenant_filter' => $tenantFilter ?? '', 'view' => 'all']) }}">
                         <i class="bi bi-file-spreadsheet text-success me-2"></i> Export Semua Sheet (Lengkap)
                     </a>
                 </li>
                 <li><hr class="dropdown-divider my-1"></li>
                 <li>
-                    <a class="dropdown-item py-2" href="{{ route('laporan.harian.export', ['mulai' => $mulai, 'akhir' => $akhir, 'category_id' => $categoryId, 'view' => 'produk']) }}">
+                    <a class="dropdown-item py-2" href="{{ route('laporan.harian.export', ['mulai' => $mulai, 'akhir' => $akhir, 'category_id' => $categoryId, 'tenant_filter' => $tenantFilter ?? '', 'view' => 'produk']) }}">
                         <i class="bx bx-package text-primary me-2"></i> Sheet Per Produk
                     </a>
                 </li>
                 <li>
-                    <a class="dropdown-item py-2" href="{{ route('laporan.harian.export', ['mulai' => $mulai, 'akhir' => $akhir, 'category_id' => $categoryId, 'view' => 'kategori']) }}">
+                    <a class="dropdown-item py-2" href="{{ route('laporan.harian.export', ['mulai' => $mulai, 'akhir' => $akhir, 'category_id' => $categoryId, 'tenant_filter' => $tenantFilter ?? '', 'view' => 'kategori']) }}">
                         <i class="bx bx-folder text-warning me-2"></i> Sheet Per Kategori
                     </a>
                 </li>
                 <li>
-                    <a class="dropdown-item py-2" href="{{ route('laporan.harian.export', ['mulai' => $mulai, 'akhir' => $akhir, 'category_id' => $categoryId, 'view' => 'varian']) }}">
+                    <a class="dropdown-item py-2" href="{{ route('laporan.harian.export', ['mulai' => $mulai, 'akhir' => $akhir, 'category_id' => $categoryId, 'tenant_filter' => $tenantFilter ?? '', 'view' => 'varian']) }}">
                         <i class="bx bx-list-check text-info me-2"></i> Sheet Per Varian (Detail)
                     </a>
                 </li>
@@ -139,7 +144,16 @@
                                 <tr>
                                     <td class="text-center">{{ $i + 1 }}</td>
                                     <td><code>{{ $row->kode_produk }}</code></td>
-                                    <td class="fw-semibold text-dark">{{ $row->product_name }}</td>
+                                    <td class="fw-semibold text-dark">
+                                        {{ $row->product_name }}
+                                        @if (!empty($isFnB) && isset($row->owner_label))
+                                            <div>
+                                                <span class="badge {{ !empty($row->is_tenant) ? 'bg-warning bg-opacity-10 text-dark border border-warning border-opacity-25' : 'bg-success bg-opacity-10 text-success border border-success border-opacity-25' }}" style="font-size: 0.7rem;">
+                                                    {{ $row->owner_label }}
+                                                </span>
+                                            </div>
+                                        @endif
+                                    </td>
                                     <td>
                                         <span class="badge bg-light text-dark border">{{ $row->category_name }}</span>
                                     </td>
@@ -375,7 +389,16 @@
                                 <tr>
                                     <td class="text-center">{{ $i + 1 }}</td>
                                     <td><code>{{ $row->sku }}</code></td>
-                                    <td class="fw-semibold text-dark">{{ $row->product_name }}</td>
+                                    <td class="fw-semibold text-dark">
+                                        {{ $row->product_name }}
+                                        @if (!empty($isFnB) && isset($row->owner_label))
+                                            <div>
+                                                <span class="badge {{ !empty($row->is_tenant) ? 'bg-warning bg-opacity-10 text-dark border border-warning border-opacity-25' : 'bg-success bg-opacity-10 text-success border border-success border-opacity-25' }}" style="font-size: 0.7rem;">
+                                                    {{ $row->owner_label }}
+                                                </span>
+                                            </div>
+                                        @endif
+                                    </td>
                                     <td>{{ $row->variant_label ?: '-' }}</td>
                                     <td><span class="badge bg-light text-dark border">{{ $row->category_name }}</span></td>
                                     <td class="text-end">{{ number_format($row->harga_jual, 0, ',', '.') }}</td>

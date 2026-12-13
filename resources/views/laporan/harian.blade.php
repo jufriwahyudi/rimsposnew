@@ -38,7 +38,7 @@
                         <form id="searchForm" method="POST">
                             @csrf
                             <div class="row g-2 align-items-end">
-                                <div class="col-md-5 col-sm-12">
+                                <div class="col-md-{{ !empty($isFnB) ? '4' : '5' }} col-sm-12">
                                     <label for="datefilter" class="form-label fw-semibold small mb-1">Periode Tanggal & Jam</label>
                                     <div class="input-group">
                                         <span class="input-group-text bg-light"><i class="bx bx-calendar"></i></span>
@@ -46,7 +46,7 @@
                                             required placeholder="Pilih tanggal dan jam">
                                     </div>
                                 </div>
-                                <div class="col-md-4 col-sm-12">
+                                <div class="col-md-{{ !empty($isFnB) ? '3' : '4' }} col-sm-12">
                                     <label for="category_filter" class="form-label fw-semibold small mb-1">Filter Kategori</label>
                                     <select name="category_id" id="category_filter" class="form-select">
                                         <option value="">-- Semua Kategori --</option>
@@ -57,9 +57,24 @@
                                         @endif
                                     </select>
                                 </div>
-                                <div class="col-md-3 col-sm-12">
+                                @if (!empty($isFnB))
+                                    <div class="col-md-3 col-sm-12">
+                                        <label for="tenant_filter" class="form-label fw-semibold small mb-1">Pemilik / Tenant</label>
+                                        <select name="tenant_filter" id="tenant_filter" class="form-select">
+                                            <option value="">-- Semua (Store + Tenant) --</option>
+                                            <option value="own">Milik Sendiri (Non-Tenant)</option>
+                                            <option value="all_tenants">Semua Tenant Saja</option>
+                                            @if (isset($tenants) && count($tenants))
+                                                @foreach ($tenants as $t)
+                                                    <option value="{{ $t->id }}">Tenant: {{ $t->nama_tenant }}</option>
+                                                @endforeach
+                                            @endif
+                                        </select>
+                                    </div>
+                                @endif
+                                <div class="col-md-{{ !empty($isFnB) ? '2' : '3' }} col-sm-12">
                                     <button class="btn btn-primary w-100 fw-semibold" type="button" id="searchBtn">
-                                        <i class="fa fa-search me-1"></i> Tampilkan Laporan
+                                        <i class="fa fa-search me-1"></i> Tampilkan
                                     </button>
                                 </div>
                             </div>
@@ -142,13 +157,14 @@
                 loadData(mulai, akhir);
             });
 
-            // Auto reload when category changes
-            $('#category_filter').change(function() {
+            // Auto reload when category or tenant filter changes
+            $('#category_filter, #tenant_filter').change(function() {
                 $('#searchBtn').trigger('click');
             });
 
-            function loadData(mulai, akhir, categoryId) {
+            function loadData(mulai, akhir, categoryId, tenantFilter) {
                 categoryId = categoryId !== undefined ? categoryId : $('#category_filter').val();
+                tenantFilter = tenantFilter !== undefined ? tenantFilter : ($('#tenant_filter').length ? $('#tenant_filter').val() : '');
                 $('#dataContainer').html(
                     '<div class="text-center py-5"><i class="fa fa-spinner fa-spin fa-2x text-primary"></i><div class="mt-2 text-muted small">Memuat laporan...</div></div>');
 
@@ -159,7 +175,8 @@
                         _token: $('input[name="_token"]').val(),
                         mulai: mulai,
                         akhir: akhir,
-                        category_id: categoryId
+                        category_id: categoryId,
+                        tenant_filter: tenantFilter
                     },
                     success: function(response) {
                         $('#dataContainer').html(response);

@@ -532,11 +532,16 @@ class LaporanController extends Controller
     public function harian()
     {
         $storeId = session('store_id');
+        $store = $storeId ? Store::find($storeId) : null;
+        $isFnB = $store && $store->business_type === 'fnb';
         $categories = $storeId
             ? \App\Models\ProductCategory::where('store_id', $storeId)->where('is_active', true)->orderBy('name')->get()
             : collect();
+        $tenants = ($storeId && $isFnB)
+            ? \App\Models\Tenant::where('store_id', $storeId)->where('stts', 'Y')->orderBy('nama_tenant')->get()
+            : collect();
 
-        return view('laporan.harian', compact('categories'));
+        return view('laporan.harian', compact('categories', 'tenants', 'isFnB'));
     }
 
     public function getharian(Request $request)
@@ -544,6 +549,7 @@ class LaporanController extends Controller
         $mulai = $request->mulai ?? now()->toDateString();
         $akhir = $request->akhir ?? now()->toDateString();
         $categoryId = $request->category_id;
+        $tenantFilter = trim((string) $request->input('tenant_filter', ''));
         $storeId = session('store_id');
 
         [$startDateTime, $endDateTime] = $this->parseDateTimeRange($mulai, $akhir);
@@ -551,7 +557,7 @@ class LaporanController extends Controller
         $store = $storeId ? \App\Models\Store::find($storeId) : null;
         $isFnB = $store && $store->business_type === 'fnb';
 
-        $query = SaleItem::with(['variant.product.category', 'fnbDetail', 'batches', 'sale'])
+        $query = SaleItem::with(['variant.product.category', 'variant.product.tenant', 'fnbDetail', 'batches', 'sale'])
             ->whereHas('sale', function ($q) use ($startDateTime, $endDateTime, $storeId) {
                 $q->whereNull('ref_sale_id')
                     ->whereDoesntHave('refunds')
@@ -566,6 +572,8 @@ class LaporanController extends Controller
                 $p->where('category_id', $categoryId);
             });
         }
+
+        \App\Exports\LaporanHarianExport::applyTenantFilterToItems($query, $tenantFilter);
 
         $rawItems = $query->get();
 
@@ -599,6 +607,7 @@ class LaporanController extends Controller
             $first = $group->first();
             $product = optional($first->variant)->product;
             $category = optional($product)->category;
+            $tenant = optional($product)->tenant;
 
             $totalQty = $group->sum('qty');
             $totalSubtotal = $group->sum('subtotal');
@@ -613,6 +622,8 @@ class LaporanController extends Controller
                 'kode_produk' => $product->kode_produk ?? ($first->sku ?? '-'),
                 'product_name' => $product->nama_produk ?? ($first->product_name ?? '-'),
                 'category_name' => $category->name ?? 'Tanpa Kategori',
+                'is_tenant' => (bool) ($product && $product->tenant_id),
+                'owner_label' => $tenant ? ('Tenant: ' . $tenant->nama_tenant) : 'Milik Sendiri',
                 'total_qty' => $totalQty,
                 'total_diskon' => $totalDiscount,
                 'total_subtotal' => $totalSubtotal,
@@ -697,12 +708,24 @@ class LaporanController extends Controller
             });
         }
 
+        \App\Exports\LaporanHarianExport::applyTenantFilterToSales($salesQuery, $tenantFilter);
+
         $sales = $salesQuery->get();
         $totalTransDiscount = $sales->sum('trans_discount');
         $totalPointDiscount = $sales->sum('point_discount_amount');
         $totalVoucherDiscount = $sales->sum('voucher_discount_amount');
 
         $selectedCategory = !empty($categoryId) ? \App\Models\ProductCategory::find($categoryId) : null;
+
+        $selectedTenantLabel = null;
+        if ($tenantFilter === 'own') {
+            $selectedTenantLabel = 'Milik Sendiri (Non-Tenant)';
+        } elseif ($tenantFilter === 'all_tenants') {
+            $selectedTenantLabel = 'Semua Tenant';
+        } elseif (ctype_digit($tenantFilter)) {
+            $t = \App\Models\Tenant::find((int) $tenantFilter);
+            $selectedTenantLabel = $t ? 'Tenant: ' . $t->nama_tenant : null;
+        }
 
         $viewData = compact(
             'rows',
@@ -713,6 +736,9 @@ class LaporanController extends Controller
             'akhir',
             'categoryId',
             'selectedCategory',
+            'tenantFilter',
+            'selectedTenantLabel',
+            'isFnB',
             'totalTransDiscount',
             'totalPointDiscount',
             'totalVoucherDiscount'
@@ -725,8 +751,11 @@ class LaporanController extends Controller
         $categories = $storeId
             ? \App\Models\ProductCategory::where('store_id', $storeId)->where('is_active', true)->orderBy('name')->get()
             : collect();
+        $tenants = ($storeId && $isFnB)
+            ? \App\Models\Tenant::where('store_id', $storeId)->where('stts', 'Y')->orderBy('nama_tenant')->get()
+            : collect();
 
-        return view('laporan.harian', array_merge($viewData, compact('categories')));
+        return view('laporan.harian', array_merge($viewData, compact('categories', 'tenants')));
     }
 
     public function exportHarian(Request $request)
@@ -734,15 +763,19 @@ class LaporanController extends Controller
         $mulai = $request->mulai ?? now()->toDateString();
         $akhir = $request->akhir ?? now()->toDateString();
         $categoryId = $request->category_id;
+        $tenantFilter = trim((string) $request->input('tenant_filter', ''));
         $viewType = $request->view ?? 'all';
 
         [$startDateTime, $endDateTime] = $this->parseDateTimeRange($mulai, $akhir);
 
         $suffix = $viewType !== 'all' ? "_{$viewType}" : '';
+        if ($tenantFilter !== '') {
+            $suffix .= '_' . preg_replace('/[^A-Za-z0-9_-]/', '_', $tenantFilter);
+        }
         $fileMulai = str_replace([':', ' '], ['-', '_'], $mulai);
         $fileAkhir = str_replace([':', ' '], ['-', '_'], $akhir);
         return Excel::download(
-            new \App\Exports\LaporanHarianExport($startDateTime, $endDateTime, $categoryId, $viewType),
+            new \App\Exports\LaporanHarianExport($startDateTime, $endDateTime, $categoryId, $viewType, $tenantFilter),
             'Laporan_Harian' . $suffix . '_' . $fileMulai . '_to_' . $fileAkhir . '.xlsx'
         );
     }
