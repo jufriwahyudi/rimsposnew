@@ -52,7 +52,7 @@
                                 <th width="100" class="text-center">Urutan</th>
                                 <th width="120" class="text-center">Jumlah Produk</th>
                                 <th width="100" class="text-center">Status</th>
-                                <th class="text-center" width="120">Aksi</th>
+                                <th class="text-center" width="160">Aksi</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -98,6 +98,14 @@
                                                 data-count="{{ $cat->products_count }}"
                                                 title="Pindahkan Produk ke Kategori Lain">
                                                 <i class="material-icons-outlined" style="font-size:15px">swap_horiz</i>
+                                            </button>
+                                            <button class="btn btn-sm btn-outline-danger btn-delete-produk-kat" 
+                                                data-id="{{ $cat->id }}"
+                                                data-name="{{ $cat->name }}"
+                                                data-count="{{ $cat->products_count }}"
+                                                {{ $cat->products_count === 0 ? 'disabled' : '' }}
+                                                title="Hapus Kolektif Produk dalam Kategori Ini">
+                                                <i class="material-icons-outlined" style="font-size:15px">delete_sweep</i>
                                             </button>
                                             <button class="btn btn-sm btn-warning btn-edit-kat" 
                                                 data-id="{{ $cat->id }}"
@@ -268,6 +276,102 @@
                         <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Batal</button>
                         <button type="submit" class="btn btn-primary btn-sm" id="btnSubmitPindah">
                             <i class="material-icons-outlined align-middle" style="font-size:16px">swap_horiz</i> Pindahkan Produk
+                        </button>
+                    </div>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    {{-- Modal Hapus Kolektif Produk per Kategori --}}
+    <div class="modal fade" id="modalHapusProduk" tabindex="-1">
+        <div class="modal-dialog modal-lg">
+            <form id="formHapusProduk">
+                @csrf
+                <input type="hidden" id="hapus_category_id" value="">
+                <div class="modal-content">
+                    <div class="modal-header bg-danger-subtle">
+                        <h5 class="modal-title fw-bold text-danger">
+                            <i class="material-icons-outlined align-middle me-1">delete_sweep</i> Hapus Kolektif Produk
+                        </h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                    </div>
+                    <div class="modal-body">
+                        <div class="alert alert-danger border-0 p-3 rounded-3 mb-3">
+                            <div class="d-flex justify-content-between align-items-center mb-1">
+                                <span>Kategori: <strong id="hapus_category_name" class="text-danger">-</strong></span>
+                                <span class="badge bg-danger" id="hapus_source_count_badge">0 Produk</span>
+                            </div>
+                            <small class="d-block text-dark">
+                                Produk yang <strong>belum memiliki riwayat transaksi</strong> akan dihapus <strong>permanen</strong>.
+                                Produk yang <strong>sudah memiliki riwayat transaksi</strong> akan diarsipkan (<em>soft delete</em>) agar tidak muncul lagi di POS.
+                            </small>
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label fw-semibold d-block">Opsi Penghapusan</label>
+                            <div class="d-flex gap-3">
+                                <div class="form-check">
+                                    <input class="form-check-input" type="radio" name="delete_option" id="opt_delete_all" value="all" checked>
+                                    <label class="form-check-label fw-semibold text-danger" for="opt_delete_all">
+                                        Hapus semua produk dalam kategori ini
+                                    </label>
+                                </div>
+                                <div class="form-check">
+                                    <input class="form-check-input" type="radio" name="delete_option" id="opt_delete_selected" value="selected">
+                                    <label class="form-check-label fw-semibold" for="opt_delete_selected">
+                                        Pilih produk tertentu
+                                    </label>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Loading & List of Products -->
+                        <div id="hapus-loading" class="text-center py-4 d-none">
+                            <div class="spinner-border spinner-border-sm text-danger"></div> Memuat daftar produk...
+                        </div>
+
+                        <div id="hapus-empty-products" class="alert alert-warning border-0 p-3 rounded-3 d-none">
+                            Kategori ini belum memiliki produk untuk dihapus.
+                        </div>
+
+                        <div id="hapus-product-list-container" class="d-none mb-3">
+                            <div class="d-flex justify-content-between align-items-center mb-2">
+                                <span class="small fw-semibold text-muted">Centang produk yang ingin dihapus:</span>
+                                <div>
+                                    <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" id="btn-select-all-delete">Pilih Semua</button>
+                                    <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" id="btn-deselect-all-delete">Batal Semua</button>
+                                </div>
+                            </div>
+                            <div class="table-responsive border rounded-3" style="max-height: 250px; overflow-y: auto;">
+                                <table class="table table-sm table-hover align-middle mb-0" id="tbl-hapus-products">
+                                    <thead class="table-light sticky-top">
+                                        <tr>
+                                            <th width="40" class="text-center">
+                                                <input type="checkbox" class="form-check-input" id="check-all-delete-products" checked>
+                                            </th>
+                                            <th width="140">Kode</th>
+                                            <th>Nama Produk</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        <!-- Rendered via JS -->
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                        <div class="form-check border-top pt-3 mt-2">
+                            <input class="form-check-input" type="checkbox" id="confirm_bulk_delete">
+                            <label class="form-check-label small fw-semibold text-dark" for="confirm_bulk_delete">
+                                Saya memahami tindakan ini dan yakin ingin menghapus produk dari kategori ini.
+                            </label>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Batal</button>
+                        <button type="submit" class="btn btn-danger btn-sm" id="btnSubmitHapusProduk" disabled>
+                            <i class="material-icons-outlined align-middle" style="font-size:16px">delete_sweep</i> Hapus Produk
                         </button>
                     </div>
                 </div>
@@ -521,6 +625,160 @@
             .catch(err => {
                 btnSubmit.disabled = false;
                 btnSubmit.innerHTML = '<i class="material-icons-outlined align-middle" style="font-size:16px">swap_horiz</i> Pindahkan Produk';
+                alert('Terjadi kesalahan: ' + err.message);
+            });
+        });
+
+        // ==============================
+        // Hapus Kolektif Produk per Kategori
+        // ==============================
+        const modalHapusProduk = new bootstrap.Modal(document.getElementById('modalHapusProduk'));
+        let currentDeleteProductsList = [];
+
+        function updateSubmitHapusState() {
+            const confirmed = document.getElementById('confirm_bulk_delete').checked;
+            const hasProducts = currentDeleteProductsList.length > 0;
+            document.getElementById('btnSubmitHapusProduk').disabled = !(confirmed && hasProducts);
+        }
+
+        document.getElementById('confirm_bulk_delete')?.addEventListener('change', updateSubmitHapusState);
+
+        document.querySelectorAll('.btn-delete-produk-kat').forEach(btn => {
+            btn.addEventListener('click', function() {
+                const id = this.dataset.id;
+                const name = this.dataset.name;
+                const count = parseInt(this.dataset.count) || 0;
+
+                document.getElementById('hapus_category_id').value = id;
+                document.getElementById('hapus_category_name').textContent = name;
+                document.getElementById('hapus_source_count_badge').textContent = `${count} Produk`;
+
+                // Reset opsi
+                document.getElementById('opt_delete_all').checked = true;
+                document.getElementById('confirm_bulk_delete').checked = false;
+                document.getElementById('hapus-product-list-container').classList.add('d-none');
+                document.getElementById('hapus-empty-products').classList.add('d-none');
+                document.getElementById('hapus-loading').classList.remove('d-none');
+                document.getElementById('check-all-delete-products').checked = true;
+                document.getElementById('btnSubmitHapusProduk').disabled = true;
+                currentDeleteProductsList = [];
+
+                modalHapusProduk.show();
+
+                fetch(`{{ url('kategori-produk') }}/${id}/products`, {
+                    headers: { 'Accept': 'application/json' }
+                })
+                .then(r => r.json())
+                .then(res => {
+                    document.getElementById('hapus-loading').classList.add('d-none');
+                    currentDeleteProductsList = res.products || [];
+
+                    const tbody = document.querySelector('#tbl-hapus-products tbody');
+                    tbody.innerHTML = '';
+
+                    if (currentDeleteProductsList.length === 0) {
+                        document.getElementById('hapus-empty-products').classList.remove('d-none');
+                    } else {
+                        currentDeleteProductsList.forEach(p => {
+                            const tr = document.createElement('tr');
+                            tr.innerHTML = `
+                                <td class="text-center">
+                                    <input type="checkbox" class="form-check-input delete-product-check-item" value="${p.id}" checked>
+                                </td>
+                                <td><span class="badge bg-light text-dark border">${p.kode_produk || '-'}</span></td>
+                                <td class="fw-semibold">${p.nama_produk}</td>
+                            `;
+                            tbody.appendChild(tr);
+                        });
+                    }
+                    updateSubmitHapusState();
+                })
+                .catch(err => {
+                    document.getElementById('hapus-loading').classList.add('d-none');
+                    alert('Gagal memuat produk: ' + err.message);
+                });
+            });
+        });
+
+        document.querySelectorAll('input[name="delete_option"]').forEach(radio => {
+            radio.addEventListener('change', function() {
+                const container = document.getElementById('hapus-product-list-container');
+                if (this.value === 'selected' && currentDeleteProductsList.length > 0) {
+                    container.classList.remove('d-none');
+                } else {
+                    container.classList.add('d-none');
+                }
+            });
+        });
+
+        document.getElementById('check-all-delete-products')?.addEventListener('change', function() {
+            const isChecked = this.checked;
+            document.querySelectorAll('.delete-product-check-item').forEach(c => c.checked = isChecked);
+        });
+
+        document.getElementById('btn-select-all-delete')?.addEventListener('click', function() {
+            document.getElementById('check-all-delete-products').checked = true;
+            document.querySelectorAll('.delete-product-check-item').forEach(c => c.checked = true);
+        });
+
+        document.getElementById('btn-deselect-all-delete')?.addEventListener('click', function() {
+            document.getElementById('check-all-delete-products').checked = false;
+            document.querySelectorAll('.delete-product-check-item').forEach(c => c.checked = false);
+        });
+
+        document.getElementById('formHapusProduk').addEventListener('submit', function(e) {
+            e.preventDefault();
+            const categoryId = document.getElementById('hapus_category_id').value;
+            const categoryName = document.getElementById('hapus_category_name').textContent;
+            const deleteAll = document.getElementById('opt_delete_all').checked;
+
+            let productIds = [];
+            if (!deleteAll) {
+                document.querySelectorAll('.delete-product-check-item:checked').forEach(c => {
+                    productIds.push(parseInt(c.value));
+                });
+                if (productIds.length === 0) {
+                    alert('Silakan pilih minimal satu produk untuk dihapus.');
+                    return;
+                }
+            }
+
+            const countLabel = deleteAll ? `${currentDeleteProductsList.length} (semua)` : `${productIds.length}`;
+            if (!confirm(`Yakin ingin menghapus ${countLabel} produk dari kategori "${categoryName}"?`)) {
+                return;
+            }
+
+            const btnSubmit = document.getElementById('btnSubmitHapusProduk');
+            btnSubmit.disabled = true;
+            btnSubmit.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Menghapus...';
+
+            fetch(`{{ url('kategori-produk') }}/${categoryId}/delete-products`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRF-TOKEN': csrfToken,
+                    'Accept': 'application/json'
+                },
+                body: JSON.stringify({
+                    delete_all: deleteAll,
+                    product_ids: productIds
+                })
+            })
+            .then(r => r.json())
+            .then(data => {
+                btnSubmit.innerHTML = '<i class="material-icons-outlined align-middle" style="font-size:16px">delete_sweep</i> Hapus Produk';
+                if (data.success) {
+                    modalHapusProduk.hide();
+                    alert(data.message);
+                    location.reload();
+                } else {
+                    btnSubmit.disabled = false;
+                    alert(data.message || 'Gagal menghapus produk.');
+                }
+            })
+            .catch(err => {
+                btnSubmit.disabled = false;
+                btnSubmit.innerHTML = '<i class="material-icons-outlined align-middle" style="font-size:16px">delete_sweep</i> Hapus Produk';
                 alert('Terjadi kesalahan: ' + err.message);
             });
         });

@@ -28,6 +28,9 @@
                         </div>
                     </div>
                     <div class="d-flex flex-wrap gap-2">
+                        <button type="button" class="btn btn-danger btn-sm d-none" id="btn-bulk-delete-produk">
+                            <i class="bi bi-trash"></i> Hapus Terpilih (<span id="selected-produk-count">0</span>)
+                        </button>
                         <a href="{{ route('kategori-produk.index') }}" class="btn btn-outline-primary btn-sm">
                             <i class="bi bi-tags"></i> Kategori Produk
                         </a>
@@ -56,6 +59,9 @@
                         <table id="tbl-produk" class="table table-bordered table-hover align-middle w-100 mb-0">
                             <thead class="table-light">
                                 <tr>
+                                    <th class="text-center" style="width: 38px;">
+                                        <input type="checkbox" class="form-check-input" id="check-all-produk" title="Pilih semua di halaman ini">
+                                    </th>
                                     <th class="text-nowrap" style="min-width: 90px;">Kode</th>
                                     <th class="text-nowrap" style="min-width: 180px;">Nama Produk</th>
                                     <th class="text-nowrap" style="min-width: 120px;">Kategori</th>
@@ -311,6 +317,13 @@
                 ajax: '{{ route('produk.datatables') }}',
                 columns: [
                     {
+                        data: 'select',
+                        name: 'select',
+                        orderable: false,
+                        searchable: false,
+                        className: 'text-center'
+                    },
+                    {
                         data: 'kode_produk',
                         name: 'kode_produk',
                         className: 'text-nowrap fw-semibold'
@@ -354,7 +367,7 @@
                     },
                 ],
                 order: [
-                    [1, 'asc']
+                    [2, 'asc']
                 ],
                 language: {
                     search: 'Cari:',
@@ -372,6 +385,92 @@
             });
 
             // Handle Hapus Produk
+            const tblProduk = $('#tbl-produk').DataTable();
+
+            function updateBulkDeleteButton() {
+                const count = $('.produk-check-item:checked').length;
+                $('#selected-produk-count').text(count);
+                if (count > 0) {
+                    $('#btn-bulk-delete-produk').removeClass('d-none');
+                } else {
+                    $('#btn-bulk-delete-produk').addClass('d-none');
+                }
+            }
+
+            tblProduk.on('draw', function() {
+                $('#check-all-produk').prop('checked', false);
+                updateBulkDeleteButton();
+            });
+
+            $('#check-all-produk').on('change', function() {
+                $('.produk-check-item').prop('checked', this.checked);
+                updateBulkDeleteButton();
+            });
+
+            $('#tbl-produk').on('change', '.produk-check-item', function() {
+                const total = $('.produk-check-item').length;
+                const checked = $('.produk-check-item:checked').length;
+                $('#check-all-produk').prop('checked', total > 0 && checked === total);
+                updateBulkDeleteButton();
+            });
+
+            $('#btn-bulk-delete-produk').on('click', function() {
+                const ids = $('.produk-check-item:checked').map(function() {
+                    return parseInt($(this).val());
+                }).get();
+
+                if (ids.length === 0) return;
+
+                Swal.fire({
+                    title: `Hapus ${ids.length} Produk Terpilih?`,
+                    html: `Produk yang <strong>belum memiliki transaksi</strong> akan dihapus permanen.<br><small class="text-muted">Produk yang sudah memiliki transaksi akan diarsipkan (soft delete) sehingga tidak muncul lagi di POS.</small>`,
+                    icon: 'warning',
+                    showCancelButton: true,
+                    confirmButtonColor: '#dc3545',
+                    cancelButtonColor: '#6c757d',
+                    confirmButtonText: '<i class="bi bi-trash"></i> Ya, Hapus Semua',
+                    cancelButtonText: 'Batal',
+                    reverseButtons: true
+                }).then((result) => {
+                    if (result.isConfirmed) {
+                        Swal.fire({
+                            title: 'Memproses...',
+                            text: `Sedang menghapus ${ids.length} produk...`,
+                            allowOutsideClick: false,
+                            didOpen: () => {
+                                Swal.showLoading();
+                            }
+                        });
+
+                        $.ajax({
+                            url: '{{ route('produk.bulk-destroy') }}',
+                            type: 'POST',
+                            contentType: 'application/json',
+                            data: JSON.stringify({
+                                _token: '{{ csrf_token() }}',
+                                product_ids: ids
+                            }),
+                            success: function(res) {
+                                if (res.success) {
+                                    Swal.fire({
+                                        title: 'Berhasil!',
+                                        text: res.message,
+                                        icon: 'success'
+                                    });
+                                    tblProduk.ajax.reload(null, false);
+                                } else {
+                                    Swal.fire('Gagal', res.message || 'Gagal menghapus produk.', 'error');
+                                }
+                            },
+                            error: function(xhr) {
+                                const err = xhr.responseJSON;
+                                Swal.fire('Gagal', (err && err.message) ? err.message : 'Terjadi kesalahan sistem.', 'error');
+                            }
+                        });
+                    }
+                });
+            });
+
             $('#tbl-produk').on('click', '.btn-delete-produk', function() {
                 const id = $(this).data('id');
                 const nama = $(this).data('nama') || 'produk ini';

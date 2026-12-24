@@ -153,6 +153,78 @@ class ProductCategoryController extends Controller
         ]);
     }
 
+    public function deleteProducts(Request $request, $id)
+    {
+        $category = ProductCategory::where('store_id', session('store_id'))->findOrFail($id);
+
+        $request->validate([
+            'product_ids'   => 'nullable|array',
+            'product_ids.*' => 'integer',
+            'delete_all'    => 'nullable|boolean',
+        ]);
+
+        $deleteAll = $request->boolean('delete_all');
+        $productIds = array_values(array_unique(array_map('intval', $request->input('product_ids', []))));
+
+        if (!$deleteAll && empty($productIds)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Silakan pilih minimal satu produk untuk dihapus atau pilih opsi hapus semua produk.',
+            ], 422);
+        }
+
+        $query = \App\Models\Product::where('store_id', session('store_id'))
+            ->where('category_id', $category->id);
+
+        if (!$deleteAll) {
+            $query->whereIn('id', $productIds);
+        }
+
+        $hardDeleted = 0;
+        $softDeleted = 0;
+
+        try {
+            $query->chunkById(100, function ($products) use (&$hardDeleted, &$softDeleted) {
+                $res = \App\Http\Controllers\ProdukController::deleteProductsBatch($products);
+                $hardDeleted += $res['hard_deleted'];
+                $softDeleted += $res['soft_deleted'];
+            });
+
+            $total = $hardDeleted + $softDeleted;
+            if ($total === 0) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Tidak ada produk yang ditemukan pada kategori ini.',
+                ], 404);
+            }
+
+            $parts = [];
+            if ($hardDeleted > 0) {
+                $parts[] = "{$hardDeleted} dihapus permanen";
+            }
+            if ($softDeleted > 0) {
+                $parts[] = "{$softDeleted} diarsipkan (soft delete karena ada riwayat transaksi)";
+            }
+
+            return response()->json([
+                'success'      => true,
+                'hard_deleted' => $hardDeleted,
+                'soft_deleted' => $softDeleted,
+                'total'        => $total,
+                'message'      => "Berhasil memproses {$total} produk dari kategori \"{$category->name}\": " . implode(', ', $parts) . '.',
+            ]);
+        } catch (\Exception $e) {
+            \Illuminate\Support\Facades\Log::error('Error saat hapus kolektif produk per kategori: ' . $e->getMessage(), [
+                'store_id'    => session('store_id'),
+                'category_id' => $category->id,
+            ]);
+            return response()->json([
+                'success' => false,
+                'message' => 'Terjadi kesalahan saat menghapus produk: ' . $e->getMessage(),
+            ], 500);
+        }
+    }
+
     public function destroy($id)
     {
         $productCategory = ProductCategory::findOrFail($id);

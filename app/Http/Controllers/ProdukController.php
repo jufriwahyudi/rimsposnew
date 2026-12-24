@@ -135,6 +135,9 @@ class ProdukController extends Controller
             ->withStockStore();
 
         return DataTables::of($query)
+            ->addColumn('select', function ($p) {
+                return '<input type="checkbox" class="form-check-input produk-check-item" value="' . $p->id . '">';
+            })
             ->addColumn('kategori', fn($p) => $p->category?->name ?? '-')
             ->addColumn('aksi', function ($p) {
                 $edit    = route('produk.edit', $p);
@@ -152,7 +155,7 @@ class ProdukController extends Controller
                         ->orWhere('kode_produk', 'like', "%$keyword%");
                 });
             })
-            ->rawColumns(['aksi'])
+            ->rawColumns(['select', 'aksi'])
             ->make(true);
     }
     public function create()
@@ -719,43 +722,9 @@ class ProdukController extends Controller
             ], 403);
         }
 
-        $variantIds = ProductVariant::withoutGlobalScopes()
-            ->where('product_id', $product->id)
-            ->pluck('id')
-            ->toArray();
-
-        $hasTransactions = false;
-        if (!empty($variantIds)) {
-            $hasSales = \App\Models\SaleItem::whereIn('product_variant_id', $variantIds)->exists();
-            $hasPurchases = \App\Models\PurchaseOrderItem::whereIn('product_variant_id', $variantIds)->exists();
-            $hasMovements = \App\Models\StockMovement::whereIn('product_variant_id', $variantIds)->exists();
-            $hasTransfers = \App\Models\StockTransferItem::whereIn('product_variant_id', $variantIds)->exists();
-            $hasAdjustments = \App\Models\StockAdjustmentItem::whereIn('product_variant_id', $variantIds)->exists();
-            $hasOpnames = \App\Models\StockOpnameItem::whereIn('product_variant_id', $variantIds)->exists();
-            $hasBatches = \App\Models\StockBatch::whereIn('product_variant_id', $variantIds)
-                ->where(function ($q) {
-                    $q->where('qty_awal', '>', 0)
-                        ->orWhere('qty_sisa', '>', 0)
-                        ->orWhereHas('movements');
-                })->exists();
-            $hasServiceOrders = \App\Models\ServiceOrderItem::whereIn('product_variant_id', $variantIds)->exists();
-
-            $hasTransactions = $hasSales || $hasPurchases || $hasMovements || $hasTransfers || $hasAdjustments || $hasOpnames || $hasBatches || $hasServiceOrders;
-        }
-
         try {
-            if ($hasTransactions) {
-                // SOFT DELETE: Ada riwayat transaksi, non-aktifkan varian & unit, lalu soft delete produk
-                DB::transaction(function () use ($product, $variantIds) {
-                    if (!empty($variantIds)) {
-                        ProductVariant::withoutGlobalScopes()
-                            ->whereIn('id', $variantIds)
-                            ->update(['is_active' => 'N']);
-                    }
-                    $product->units()->update(['is_active' => false]);
-                    $product->delete();
-                });
-
+            $result = static::deleteProductsBatch(collect([$product]));
+            if ($result['soft_deleted'] > 0) {
                 Log::info("Produk ID {$id} berhasil di-soft-delete.", ['store_id' => $currentStoreId]);
 
                 return response()->json([
@@ -763,34 +732,15 @@ class ProdukController extends Controller
                     'type'    => 'soft_delete',
                     'message' => 'Produk memiliki riwayat transaksi, sehingga produk diarsipkan (soft delete). deleted_at telah terisi dan produk tidak akan muncul lagi di POS.',
                 ], 200);
-            } else {
-                // HARD DELETE: Belum ada transaksi sama sekali, hapus bersih permanen
-                DB::transaction(function () use ($product, $variantIds) {
-                    if (!empty($variantIds)) {
-                        \App\Models\VariantAttribute::whereIn('product_variant_id', $variantIds)->delete();
-                        \App\Models\ProductVariantBarcode::whereIn('product_variant_id', $variantIds)->delete();
-                        \App\Models\DiscountItem::whereIn('product_variant_id', $variantIds)->delete();
-                        \App\Models\StockBatch::whereIn('product_variant_id', $variantIds)->delete();
-                        ProductVariant::withoutGlobalScopes()->whereIn('id', $variantIds)->delete();
-                    }
-                    $product->units()->delete();
-                    \App\Models\ProductRecipe::where('product_id', $product->id)->delete();
-
-                    if ($product->image && \Illuminate\Support\Facades\Storage::disk('public')->exists($product->image)) {
-                        \Illuminate\Support\Facades\Storage::disk('public')->delete($product->image);
-                    }
-
-                    $product->forceDelete();
-                });
-
-                Log::info("Produk ID {$id} berhasil di-hard-delete.", ['store_id' => $currentStoreId]);
-
-                return response()->json([
-                    'success' => true,
-                    'type'    => 'hard_delete',
-                    'message' => 'Produk belum memiliki riwayat transaksi dan berhasil dihapus permanen dari sistem.',
-                ], 200);
             }
+
+            Log::info("Produk ID {$id} berhasil di-hard-delete.", ['store_id' => $currentStoreId]);
+
+            return response()->json([
+                'success' => true,
+                'type'    => 'hard_delete',
+                'message' => 'Produk belum memiliki riwayat transaksi dan berhasil dihapus permanen dari sistem.',
+            ], 200);
         } catch (\Exception $e) {
             Log::error('Error saat menghapus produk: ' . $e->getMessage(), ['product_id' => $id]);
             return response()->json([
@@ -798,6 +748,187 @@ class ProdukController extends Controller
                 'message' => 'Terjadi kesalahan saat menghapus produk: ' . $e->getMessage(),
             ], 500);
         }
+    }
+
+    /**
+     * Hapus kolektif produk berdasarkan daftar ID pada store aktif.
+     */
+    public function bulkDestroy(Request $request)
+    {
+        $request->validate([
+            'product_ids'   => 'required|array|min:1',
+            'product_ids.*' => 'integer',
+        ]);
+
+        $currentStoreId = session('store_id') ?: $request->input('store_id');
+        $productIds = array_values(array_unique(array_map('intval', $request->input('product_ids', []))));
+
+        $query = Product::withoutGlobalScopes()
+            ->whereIn('id', $productIds)
+            ->whereNull('deleted_at');
+
+        if ($currentStoreId) {
+            $query->where('store_id', $currentStoreId);
+        }
+
+        $hardDeleted = 0;
+        $softDeleted = 0;
+
+        try {
+            $query->chunkById(100, function ($products) use (&$hardDeleted, &$softDeleted) {
+                $res = static::deleteProductsBatch($products);
+                $hardDeleted += $res['hard_deleted'];
+                $softDeleted += $res['soft_deleted'];
+            });
+
+            $total = $hardDeleted + $softDeleted;
+            if ($total === 0) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Tidak ada produk yang ditemukan untuk dihapus.',
+                ], 404);
+            }
+
+            Log::info('Bulk delete produk berhasil.', [
+                'store_id'     => $currentStoreId,
+                'hard_deleted' => $hardDeleted,
+                'soft_deleted' => $softDeleted,
+            ]);
+
+            $parts = [];
+            if ($hardDeleted > 0) {
+                $parts[] = "{$hardDeleted} dihapus permanen";
+            }
+            if ($softDeleted > 0) {
+                $parts[] = "{$softDeleted} diarsipkan (soft delete karena ada riwayat transaksi)";
+            }
+
+            return response()->json([
+                'success'      => true,
+                'hard_deleted' => $hardDeleted,
+                'soft_deleted' => $softDeleted,
+                'total'        => $total,
+                'message'      => "Berhasil memproses {$total} produk: " . implode(', ', $parts) . '.',
+            ]);
+        } catch (\Exception $e) {
+            Log::error('Error saat bulk delete produk: ' . $e->getMessage(), [
+                'store_id' => $currentStoreId,
+            ]);
+            return response()->json([
+                'success' => false,
+                'message' => 'Terjadi kesalahan saat menghapus produk: ' . $e->getMessage(),
+            ], 500);
+        }
+    }
+
+    /**
+     * Hapus sekumpulan produk secara aman dalam 1 transaksi DB (batch per chunk):
+     * - Hard delete jika produk belum punya riwayat transaksi
+     * - Soft delete jika produk sudah punya riwayat transaksi
+     */
+    public static function deleteProductsBatch($products): array
+    {
+        if ($products->isEmpty()) {
+            return ['hard_deleted' => 0, 'soft_deleted' => 0];
+        }
+
+        $productIds = $products->pluck('id')->all();
+
+        $variants = ProductVariant::withoutGlobalScopes()
+            ->whereIn('product_id', $productIds)
+            ->get(['id', 'product_id']);
+
+        $allVariantIds = $variants->pluck('id')->all();
+        $variantToProduct = $variants->pluck('product_id', 'id')->all();
+
+        $txVariantIds = [];
+        if (!empty($allVariantIds)) {
+            $sources = [
+                \App\Models\SaleItem::whereIn('product_variant_id', $allVariantIds),
+                \App\Models\PurchaseOrderItem::whereIn('product_variant_id', $allVariantIds),
+                \App\Models\StockMovement::whereIn('product_variant_id', $allVariantIds),
+                \App\Models\StockTransferItem::whereIn('product_variant_id', $allVariantIds),
+                \App\Models\StockAdjustmentItem::whereIn('product_variant_id', $allVariantIds),
+                \App\Models\StockOpnameItem::whereIn('product_variant_id', $allVariantIds),
+                \App\Models\StockBatch::whereIn('product_variant_id', $allVariantIds)
+                    ->where(function ($q) {
+                        $q->where('qty_awal', '>', 0)
+                            ->orWhere('qty_sisa', '>', 0)
+                            ->orWhereHas('movements');
+                    }),
+                \App\Models\ServiceOrderItem::whereIn('product_variant_id', $allVariantIds),
+            ];
+
+            foreach ($sources as $query) {
+                $ids = $query->distinct()->pluck('product_variant_id')->all();
+                foreach ($ids as $vid) {
+                    $txVariantIds[$vid] = true;
+                }
+            }
+        }
+
+        $hasTxProductIds = [];
+        foreach (array_keys($txVariantIds) as $vid) {
+            if (isset($variantToProduct[$vid])) {
+                $hasTxProductIds[$variantToProduct[$vid]] = true;
+            }
+        }
+
+        $softProductIds = [];
+        $hardProductIds = [];
+        foreach ($products as $product) {
+            if (isset($hasTxProductIds[$product->id])) {
+                $softProductIds[] = $product->id;
+            } else {
+                $hardProductIds[] = $product->id;
+            }
+        }
+
+        $softVariantIds = $variants->whereIn('product_id', $softProductIds)->pluck('id')->all();
+        $hardVariantIds = $variants->whereIn('product_id', $hardProductIds)->pluck('id')->all();
+        $hardImages = $products->whereIn('id', $hardProductIds)->pluck('image')->filter()->all();
+
+        DB::transaction(function () use ($softProductIds, $softVariantIds, $hardProductIds, $hardVariantIds, $hardImages) {
+            if (!empty($softProductIds)) {
+                if (!empty($softVariantIds)) {
+                    ProductVariant::withoutGlobalScopes()
+                        ->whereIn('id', $softVariantIds)
+                        ->update(['is_active' => 'N']);
+                }
+                \App\Models\ProductUnit::whereIn('product_id', $softProductIds)
+                    ->update(['is_active' => false]);
+                Product::withoutGlobalScopes()
+                    ->whereIn('id', $softProductIds)
+                    ->delete();
+            }
+
+            if (!empty($hardProductIds)) {
+                if (!empty($hardVariantIds)) {
+                    \App\Models\VariantAttribute::whereIn('product_variant_id', $hardVariantIds)->delete();
+                    \App\Models\ProductVariantBarcode::whereIn('product_variant_id', $hardVariantIds)->delete();
+                    \App\Models\DiscountItem::whereIn('product_variant_id', $hardVariantIds)->delete();
+                    \App\Models\StockBatch::whereIn('product_variant_id', $hardVariantIds)->delete();
+                    ProductVariant::withoutGlobalScopes()->whereIn('id', $hardVariantIds)->delete();
+                }
+                \App\Models\ProductUnit::whereIn('product_id', $hardProductIds)->delete();
+                \App\Models\ProductRecipe::whereIn('product_id', $hardProductIds)->delete();
+
+                foreach ($hardImages as $image) {
+                    if (\Illuminate\Support\Facades\Storage::disk('public')->exists($image)) {
+                        \Illuminate\Support\Facades\Storage::disk('public')->delete($image);
+                    }
+                }
+
+                Product::withoutGlobalScopes()
+                    ->whereIn('id', $hardProductIds)
+                    ->forceDelete();
+            }
+        });
+
+        return [
+            'hard_deleted' => count($hardProductIds),
+            'soft_deleted' => count($softProductIds),
+        ];
     }
 
     public function storeVariant(Request $request)

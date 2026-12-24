@@ -187,10 +187,12 @@ Route::middleware(['auth', 'store.selected', 'injectUserData'])->group(function 
     Route::post('/produk/import/proses', [ProdukController::class, 'importProses'])->name('produk.import.proses');
     Route::get('/produk/import/template-stok', [ProdukController::class, 'downloadStockTemplate'])->name('produk.import.template-stok');
     Route::post('/produk/import/proses-stok', [ProdukController::class, 'importStockProses'])->name('produk.import.proses-stok');
+    Route::post('/produk/bulk-destroy', [ProdukController::class, 'bulkDestroy'])->name('produk.bulk-destroy');
     Route::resource('produk', ProdukController::class);
     Route::resource('kategori-produk', ProductCategoryController::class);
     Route::get('/kategori-produk/{category}/products', [ProductCategoryController::class, 'getProducts'])->name('kategori-produk.products');
     Route::post('/kategori-produk/{category}/move-products', [ProductCategoryController::class, 'moveProducts'])->name('kategori-produk.move-products');
+    Route::post('/kategori-produk/{category}/delete-products', [ProductCategoryController::class, 'deleteProducts'])->name('kategori-produk.delete-products');
 
     // Biaya Operasional
     Route::get('/expenses/datatables', [ExpenseController::class, 'datatables'])->name('expenses.datatables');
